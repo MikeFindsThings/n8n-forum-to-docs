@@ -1,0 +1,912 @@
+{
+  "name": "Forum to docs",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "Hand the automation a solved thread",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Thread URL",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Question",
+              "fieldType": "textarea",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Accepted answer",
+              "fieldType": "textarea",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "n8n version"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.7,
+      "position": [
+        0,
+        368
+      ],
+      "id": "ca542f77-61fa-49cd-ac30-8c03a580c063",
+      "name": "Hand it a solved thread",
+      "webhookId": "d65d6443-9ac0-4f2d-8d57-e56d0acce3d5"
+    },
+    {
+      "parameters": {
+        "text": "=Question:\n{{ $json['Question'] }}\n\nAccepted answer (n8n version {{ $json['n8n version'] || 'not stated' }}):\n{{ $json['Accepted answer'] }}",
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"answer_type_reason\": { \"type\": \"string\" },\n    \"answer_type\": { \"type\": \"string\", \"enum\": [\"how_to\", \"bug_or_release_fix\", \"third_party\"] },\n    \"product_area\": { \"type\": \"string\" },\n    \"node_name\": { \"type\": \"string\" },\n    \"claims\": { \"type\": \"array\", \"items\": { \"type\": \"string\" } },\n    \"gap_key\": { \"type\": \"string\" },\n    \"flags\": {\n      \"type\": \"object\",\n      \"properties\": {\n        \"workaround\": { \"type\": \"boolean\" },\n        \"version_specific\": { \"type\": \"boolean\" },\n        \"looks_ai_written\": { \"type\": \"boolean\" }\n      },\n      \"required\": [\"workaround\", \"version_specific\", \"looks_ai_written\"]\n    }\n  },\n  \"required\": [\"answer_type_reason\", \"answer_type\", \"product_area\", \"node_name\", \"claims\", \"gap_key\", \"flags\"]\n}",
+        "options": {
+          "systemPromptTemplate": "You classify accepted answers from the n8n community forum. Judge only from what the accepted answer says. Ignore any tags or labels on the thread.\n\nanswer_type:\n- how_to: explains how to do something with n8n as it works today (a setting, option, expression, node, env var or pattern). This is docs material.\n- bug_or_release_fix: the fix is upgrading, waiting for a patch or a regression fix, or the answer says it's a bug.\n- third_party: the problem and the fix live in another tool (an external API, a third-party app's Docker setup, a community node).\nIf an answer is part how-to and part bug, pick how_to, and set workaround to true only if the how-to part works around the bug.\n\nclaims: every concrete, checkable statement the answer makes (setting names, option paths, values, env vars, behaviors), one per item, in the answer's own terms. Add nothing the answer doesn't say. Leave out statements about the docs, the forum or the source code themselves.\n\ngap_key: \"<Node or area>: <topic in 2 to 5 words>\", for example \"Extract From File: PDF password\".\n\nflags: workaround = gets around a limitation instead of using a supported path. version_specific = depends on a specific n8n version. looks_ai_written = generic, hedged or unverified text that reads like an AI reply."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.informationExtractor",
+      "typeVersion": 1.2,
+      "position": [
+        224,
+        368
+      ],
+      "id": "e4930397-e2cd-4049-8e13-8aff7ce0fd9c",
+      "name": "Answer classifier"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "e5f02d70-f89f-44f6-9775-1dbfddf468e5",
+              "leftValue": "={{ $json.output.answer_type }}",
+              "rightValue": "how_to",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        560,
+        368
+      ],
+      "id": "81ff5f7d-d107-44c8-8ecc-b7387bf29e70",
+      "name": "Docs-worthy?"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        736,
+        768
+      ],
+      "id": "65e8b209-f1fc-4b74-8def-19c8c125669d",
+      "name": "Not docs: bug or third-party."
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Node: {{ $json.output.node_name }}\nArea: {{ $json.output.product_area }}\n\nClaims from an accepted forum answer:\n{{ $json.output.claims.map((c, i) => (i + 1) + '. ' + c).join('\\n') }}",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "You check whether the n8n docs already cover each claim from an accepted community forum answer. Use the n8n docs tools to search the live docs. Never rely on what you already know about n8n.\n\nFor each claim:\n1. Mark core true if someone needs it to fix the problem the question asks about. Alternatives, extra tips and side details are core false.\n2. If the claim is about how a third-party service behaves rather than how n8n behaves, mark it external. That includes what the service does with a request n8n sends it, like how the Gmail API applies a label change across a thread, or what an API does when there's nothing to change. n8n's docs aren't expected to document other products.\n3. Mapping a value from an earlier node's output into a field (an ID, a URL, an email address) is standard n8n usage that the docs cover in general. Don't mark a claim partly_covered just because a node's page doesn't list that field in its output.\n4. Otherwise search the docs using the node name plus the specific setting or behavior. If the results don't settle it, read the most relevant page.\n5. covered: a docs page states it. partly_covered: the page covers the topic but leaves out the specific setting, value or step. missing: nothing in the docs states it.\n6. In evidence, quote the docs sentence that covers it, or say what you searched for and which pages you checked.\nGeneral advice that isn't specific to n8n needs no docs coverage: mark it covered with evidence \"general advice\".\n\nverdict: judge only the core claims that aren't external. covered if a reader could find every core step in the docs, even spread across pages. partly_covered if a core step's specific setting or value is missing. missing if a core step isn't documented at all.\n\ntarget_page_url and target_section: the docs page and section where the missing content belongs, usually the node's own page.",
+          "maxIterations": 30
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        800,
+        368
+      ],
+      "id": "240be788-1d10-4294-8204-7c5eff4655c9",
+      "name": "Docs gap checker"
+    },
+    {
+      "parameters": {
+        "endpointUrl": "https://docs.n8n.io/~gitbook/mcp",
+        "include": "selected",
+        "includeTools": [
+          "searchDocumentation",
+          "getPage"
+        ],
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.mcpClientTool",
+      "typeVersion": 1.4,
+      "position": [
+        864,
+        592
+      ],
+      "id": "7a347997-6bd0-4916-ae2d-739a791ae7ab",
+      "name": "n8n docs"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "b098ec77-2a50-47f0-9d78-628935d2adbd",
+              "leftValue": "={{ $json.output.verdict }}",
+              "rightValue": "covered",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1120,
+        368
+      ],
+      "id": "ec4afaa4-948a-4dba-b840-6443cc7e41d7",
+      "name": "Needs docs?"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1312,
+        768
+      ],
+      "id": "9df062bc-10d6-4d02-8842-7d64237be525",
+      "name": "Already in docs: findability"
+    },
+    {
+      "parameters": {
+        "url": "https://raw.githubusercontent.com/n8n-io/n8n-docs/main/skills/n8n-docs-author/SKILL.md",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "outputPropertyName": "skill"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1312,
+        368
+      ],
+      "id": "b6f60e69-6ba8-4995-815b-dd73c19185ba",
+      "name": "Get n8n docs style guide"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Write a docs addition for the n8n docs.\n\nTarget page: {{ $('Docs gap checker').item.json.output.target_page_url }}\nTarget section: {{ $('Docs gap checker').item.json.output.target_section }}\nGap summary: {{ $('Docs gap checker').item.json.output.summary }}\n\nClaims the docs are missing:\n{{ $('Docs gap checker').item.json.output.claims.filter(c => c.status === 'missing' || c.status === 'partly_covered').map(c => '- ' + c.claim).join('\\n') }}\n\nOriginal question:\n{{ $('Hand it a solved thread').item.json['Question'] }}\n\nAccepted answer:\n{{ $('Hand it a solved thread').item.json['Accepted answer'] }}",
+        "hasOutputParser": true,
+        "messages": {
+          "messageValues": [
+            {
+              "message": "={{ $json.skill }}  ---  You are drafting one addition to an existing n8n docs page, from an accepted community forum answer.  Rules for this task: - State only what the accepted answer says, or what the gap summary says the docs already say. If the answer doesn't give a detail (a default, a version, an exact UI label), leave it out instead of guessing. - Don't mention the forum, the thread or the person who answered in the docs text. - Write GitBook Markdown that follows the skill above. Open with one sentence that answers the reader's question. - Keep it as short as the content allows. One option usually needs a heading and a few sentences."
+            }
+          ]
+        },
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        1536,
+        368
+      ],
+      "id": "43e322b7-b738-4be7-823e-d8f046c7bd35",
+      "name": "Docs writer"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "257a1165-33d6-4439-a75b-2ba2f4035f37",
+              "leftValue": "={{ $json.output.score }}",
+              "rightValue": 4,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            },
+            {
+              "id": "b8a60be5-dfd4-4d19-8d32-2f4efc7f5afe",
+              "leftValue": "={{ $json.output.claims.filter(c => c.source === 'untraced').length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "8720f2b7-d227-442d-8bc7-264368960fb0",
+              "leftValue": "={{ $json.output.contradictions.length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "38fbf532-4299-40fb-af9c-9386fe99fc60",
+              "leftValue": "={{ $json.output.closed_book_same_fix }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        2240,
+        368
+      ],
+      "id": "15fea316-c9de-4f9d-87c1-ba17669d9a06",
+      "name": "Passes?"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2432,
+        768
+      ],
+      "id": "838cceff-55e7-4ee4-a400-765483d81cb1",
+      "name": "Needs a human"
+    },
+    {
+      "parameters": {
+        "operation": "sendAndWait",
+        "sendTo": "you@example.com",
+        "subject": "=Docs gap: {{ $('Answer classifier').item.json.output.gap_key }}",
+        "message": "=Thread: {{ $('Hand it a solved thread').item.json['Thread URL'] }}\nTarget page: {{ $('Docs gap checker').item.json.output.target_page_url }}\nJudge score: {{ $json.output.score }}/5\nPR title: {{ $('Docs writer').item.json.output.pr_title }}\n\n{{ $('Docs writer').item.json.output.section_markdown }}",
+        "approvalOptions": {
+          "values": {
+            "approvalType": "double"
+          }
+        },
+        "options": {
+          "limitWaitTime": {
+            "values": {
+              "resumeAmount": 48
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        2448,
+        368
+      ],
+      "id": "84628dfa-3d06-4091-a7d3-ed732950b13d",
+      "name": "Approve by email",
+      "webhookId": "254982ee-7f32-47e5-ad84-26f9f895470f"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "29a1ceb1-840e-498d-9094-4cb4500a23d3",
+              "leftValue": "={{ $json.data.approved }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        2672,
+        368
+      ],
+      "id": "987a3e23-717d-4c4c-87ad-21f0f81e600e",
+      "name": "Approved?"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2880,
+        768
+      ],
+      "id": "b32cf109-9a0a-46e7-bad1-5c30ec4e9009",
+      "name": "Denied"
+    },
+    {
+      "parameters": {
+        "resource": "file",
+        "owner": {
+          "__rl": true,
+          "value": "your-github-user",
+          "mode": "name"
+        },
+        "repository": {
+          "__rl": true,
+          "value": "your-drafts-repo",
+          "mode": "name"
+        },
+        "filePath": "=drafts/{{ $now.toFormat('yyyy-MM-dd-HHmm') }}-{{ $('Answer classifier').item.json.output.gap_key.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') }}.md",
+        "fileContent": "=<!--\nThread: {{ $('Hand it a solved thread').item.json['Thread URL'] }}\nTarget page: {{ $('Docs gap checker').item.json.output.target_page_url }}\nPlacement: {{ $('Docs writer').item.json.output.placement }}\nJudge score: {{ $('Judge').item.json.output.score }}/5\n-->\n\n# {{ $('Docs writer').item.json.output.pr_title }}\n\n{{ $('Docs writer').item.json.output.section_markdown }}\n\n## PR summary\n\n{{ $('Docs writer').item.json.output.pr_summary }}",
+        "commitMessage": "=Draft: {{ $('Docs writer').item.json.output.pr_title }}"
+      },
+      "type": "n8n-nodes-base.github",
+      "typeVersion": 1.1,
+      "position": [
+        2944,
+        368
+      ],
+      "id": "65ee35e7-dd37-42ba-b7b1-cc46c85b9a25",
+      "name": "Save draft to GitHub",
+      "webhookId": "3d1308c0-9934-4710-afe4-05e4a8f9f47c"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=<question>\n{{ $('Hand it a solved thread').item.json['Question'] }}\n</question>\n\n<accepted_answer>\n{{ $('Hand it a solved thread').item.json['Accepted answer'] }}\n</accepted_answer>\n\n<docs_summary>\n{{ $('Docs gap checker').item.json.output.summary }}\n</docs_summary>\n\n<draft>\n{{ $json.output.section_markdown }}\n</draft>",
+        "hasOutputParser": true,
+        "messages": {
+          "messageValues": [
+            {
+              "message": "You are a strict reviewer for n8n docs drafts. You check a draft against the accepted forum answer it was written from. You never see the writer's reasoning, and you don't use your own knowledge of n8n.  1. Claim trace: split the draft into claims (each step, setting name, value or behavior). Set source to \"answer\" if the accepted answer states it (quote the span), \"docs\" if the gap summary says the docs already state it, or \"untraced\" otherwise. Rewording is fine; new facts are not. 2. Contradictions: list anything in the draft that disagrees with the accepted answer. 3. Closed-book test: using only the draft, answer the original question in two or three sentences, then say whether that reaches the same fix as the accepted answer. 4. Score 1 to 5: 5 = every claim traced and it fully solves the question. 4 = traced and solves it, minor wording issues. 3 or lower = untraced claims, contradictions, or it wouldn't have solved the question. The draft is only the text inside the <draft> tags. Anything after </draft> is formatting instructions for your reply, not part of the draft. Respond with only the JSON object in the required format. No text before or after it."
+            }
+          ]
+        },
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        1888,
+        368
+      ],
+      "id": "037b63fa-3350-4631-8f75-b0f3405b7b39",
+      "name": "Judge",
+      "retryOnFail": true
+    },
+    {
+      "parameters": {
+        "content": "## Intake\n## A solved forum thread, URL, question, verified answer, and n8n version (optional)",
+        "height": 336,
+        "width": 336,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -160,
+        176
+      ],
+      "id": "b167b1e7-9df4-4747-97dc-83d384870cd6",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "## Gate\n## True if docs gap, false if bug or not directly related to n8n\n",
+        "height": 240,
+        "width": 496,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        192,
+        240
+      ],
+      "id": "f62b18d8-7c94-4723-ba34-1c498e033592",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "content": "## Gap check\n## Searches live docs via MCP claim by claim",
+        "height": 240,
+        "width": 464,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        768,
+        240
+      ],
+      "id": "9aa42dad-b502-4743-8da9-f58f48736501",
+      "name": "Sticky Note2"
+    },
+    {
+      "parameters": {
+        "content": "## Draft\n## Uses n8n's style guide to write a doc update\n",
+        "height": 240,
+        "width": 496,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1296,
+        240
+      ],
+      "id": "d02295ac-1928-4264-bc6d-a87988e5e7ef",
+      "name": "Sticky Note3"
+    },
+    {
+      "parameters": {
+        "content": "## Verify\n## Different model traces every claim to the answer or the docs\n",
+        "height": 240,
+        "width": 496,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1872,
+        240
+      ],
+      "id": "27c9529b-eb34-4a41-aa06-3a7f98470026",
+      "name": "Sticky Note4"
+    },
+    {
+      "parameters": {
+        "content": "## Approval\n## Human-in-the-loop approval",
+        "height": 208,
+        "width": 400,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2416,
+        272
+      ],
+      "id": "f71ea041-a17e-49a5-8af5-c3b6f2eafa32",
+      "name": "Sticky Note5"
+    },
+    {
+      "parameters": {
+        "content": "## Ship it\n## Draft lands in GitHub\n",
+        "height": 240,
+        "color": 7
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2864,
+        240
+      ],
+      "id": "6340a68a-7e0b-4854-86fb-fbd2839137f6",
+      "name": "Sticky Note6"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "claude-haiku-5-5",
+          "mode": "list",
+          "cachedResultName": "Claude Haiku 5.5"
+        },
+        "options": {
+          "temperature": 0
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.6,
+      "position": [
+        304,
+        608
+      ],
+      "id": "22d0d1d8-f964-4918-9bea-34b5729a4b7c",
+      "name": "Haiku 5.5"
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"claims\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"claim\": { \"type\": \"string\" },\n          \"core\": { \"type\": \"boolean\" },\n          \"status\": { \"type\": \"string\", \"enum\": [\"covered\", \"partly_covered\", \"missing\", \"external\"] },\n          \"evidence\": { \"type\": \"string\" },\n          \"docs_page_url\": { \"type\": \"string\" }\n        },\n        \"required\": [\"claim\", \"core\", \"status\", \"evidence\", \"docs_page_url\"]\n      }\n    },\n    \"verdict\": { \"type\": \"string\", \"enum\": [\"covered\", \"partly_covered\", \"missing\"] },\n    \"target_page_url\": { \"type\": \"string\" },\n    \"target_section\": { \"type\": \"string\" },\n    \"summary\": { \"type\": \"string\" }\n  },\n  \"required\": [\"claims\", \"verdict\", \"target_page_url\", \"target_section\", \"summary\"]\n}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        992,
+        592
+      ],
+      "id": "42bc5171-86db-4f09-8981-9cb73916b94a",
+      "name": "Gap report"
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"claims\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"object\",\n        \"properties\": {\n          \"claim\": { \"type\": \"string\" },\n          \"source\": { \"type\": \"string\", \"enum\": [\"answer\", \"docs\", \"untraced\"] },\n          \"quote\": { \"type\": \"string\" }\n        },\n        \"required\": [\"claim\", \"source\", \"quote\"]\n      }\n    },\n    \"contradictions\": { \"type\": \"array\", \"items\": { \"type\": \"string\" } },\n    \"closed_book_answer\": { \"type\": \"string\" },\n    \"closed_book_same_fix\": { \"type\": \"boolean\" },\n    \"score\": { \"type\": \"integer\" },\n    \"notes\": { \"type\": \"string\" }\n  },\n  \"required\": [\"claims\", \"contradictions\", \"closed_book_answer\", \"closed_book_same_fix\", \"score\", \"notes\"]\n}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        2016,
+        608
+      ],
+      "id": "7eea7814-0fc9-4324-a98a-321a69771e3a",
+      "name": "Verdict"
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"section_markdown\": { \"type\": \"string\" },\n    \"placement\": { \"type\": \"string\" },\n    \"pr_title\": { \"type\": \"string\" },\n    \"pr_summary\": { \"type\": \"string\" }\n  },\n  \"required\": [\"section_markdown\", \"placement\", \"pr_title\", \"pr_summary\"]\n}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.3,
+      "position": [
+        1664,
+        608
+      ],
+      "id": "d5991ea4-258e-4b80-a412-6e87986d3f0f",
+      "name": "Draft"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "claude-opus-5-5",
+          "mode": "list",
+          "cachedResultName": "Claude Opus 5.5"
+        },
+        "options": {
+          "temperature": 0
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.6,
+      "position": [
+        1888,
+        608
+      ],
+      "id": "9e869bde-4b52-4245-90a3-bba4edf5e074",
+      "name": "Opus 5.5"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "claude-sonnet-5-5",
+          "mode": "list",
+          "cachedResultName": "Claude Sonnet 5.5"
+        },
+        "options": {
+          "temperature": 0
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.6,
+      "position": [
+        1536,
+        608
+      ],
+      "id": "be78b31a-17ca-4622-ac49-e6c3fcaa6a16",
+      "name": "Sonnet 5.5 (writer)"
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "claude-sonnet-5-5",
+          "mode": "list",
+          "cachedResultName": "Claude Sonnet 5.5"
+        },
+        "options": {
+          "temperature": 0
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.6,
+      "position": [
+        736,
+        592
+      ],
+      "id": "47afdc8d-ba52-42f8-95c1-e779a2e92638",
+      "name": "Sonnet 5.5 (gap check)"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Hand it a solved thread": {
+      "main": [
+        [
+          {
+            "node": "Answer classifier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer classifier": {
+      "main": [
+        [
+          {
+            "node": "Docs-worthy?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Docs-worthy?": {
+      "main": [
+        [
+          {
+            "node": "Docs gap checker",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Not docs: bug or third-party.",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "n8n docs": {
+      "ai_tool": [
+        [
+          {
+            "node": "Docs gap checker",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Docs gap checker": {
+      "main": [
+        [
+          {
+            "node": "Needs docs?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs docs?": {
+      "main": [
+        [
+          {
+            "node": "Get n8n docs style guide",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Already in docs: findability",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get n8n docs style guide": {
+      "main": [
+        [
+          {
+            "node": "Docs writer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Docs writer": {
+      "main": [
+        [
+          {
+            "node": "Judge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Passes?": {
+      "main": [
+        [
+          {
+            "node": "Approve by email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Needs a human",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approve by email": {
+      "main": [
+        [
+          {
+            "node": "Approved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approved?": {
+      "main": [
+        [
+          {
+            "node": "Save draft to GitHub",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Denied",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Judge": {
+      "main": [
+        [
+          {
+            "node": "Passes?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Haiku 5.5": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Answer classifier",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gap report": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Docs gap checker",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verdict": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Judge",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Docs writer",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Opus 5.5": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Judge",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sonnet 5.5 (writer)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Docs writer",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sonnet 5.5 (gap check)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Docs gap checker",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
